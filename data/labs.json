@@ -207,6 +207,44 @@
         "default": "1e-6"
         }
     ]
-    }
+    },
+    {
+    "id": "work1",
+    "title": "Работа 1 — МКР (аппроксимация)",
+    "description": "Аппроксимация краевых задач методом конечных разностей.",
+    "handler": { "module": "work1", "function": "run" },
+    "form": [
+        { "name": "task",   "label": "Задача",            "type": "select", "options": ["1", "2", "3"] },
+        { "name": "nx",     "label": "Сетка X (Nx)",      "type": "number", "value": "5" },
+        { "name": "ny",     "label": "Сетка Y (Ny, для з.1)","type": "number", "value": "5" },
+        { "name": "nt",     "label": "Шаги по времени (з.2)","type": "number", "value": "10" },
+        { "name": "scheme", "label": "Схема (з.3)",       "type": "select", "options": ["central", "upwind"] }
+    ]
+    },
+        {
+        "id": "work2",
+        "title": "Работа 2 — Итерационные методы СЛАУ",
+        "description": "Якоби, Зейдель, релаксация, CG и попеременно-треугольный метод.",
+        "handler": {
+            "module": "work2",
+            "function": "run"
+        },
+        "form": [
+            {
+            "name": "task",
+            "label": "Выберите задачу",
+            "type": "select",
+            "options": [
+                {"value": "5.1", "label": "Задача 5.1 (Якоби и Зейдель)"},
+                {"value": "5.2", "label": "Задача 5.2 (Метод релаксации)"},
+                {"value": "5.3", "label": "Задача 5.3 (Мин. поправок и CG)"},
+                {"value": "5.4", "label": "Задача 5.4 (Попеременно-треугольный)"}
+            ]
+            },
+            { "name": "n", "label": "Размерность системы (n)", "type": "number", "value": "10" },
+            { "name": "tau", "label": "Параметр τ (для 5.2 и 5.3)", "type": "text", "value": "0.1" },
+            { "name": "omega", "label": "Параметр ω (для 5.4)", "type": "text", "value": "1.2" }
+        ]
+        }
   ]
 }

@@ -1,247 +1,276 @@
 {% extends "base.html" %}
 
-{% block title %}{{ current_lab.title }} — Лабораторные работы{% endblock %}
+{% block title %}{{ current_lab.title }}{% endblock %}
 
 {% block content %}
 <h2>{{ current_lab.title }}</h2>
-<span class="topic">{{ current_lab.topic }}</span>
 <p class="description">{{ current_lab.description }}</p>
 
-<h3 class="tasks-title">📋 Задания:</h3>
-<ul class="tasks">
-    {% for task in current_lab.tasks %}<li>{{ task }}</li>{% endfor %}
-</ul>
-
 <div class="io-block">
-    <!-- ВВОД -->
+    <!-- ФОРМА ВВОДА -->
     <div class="io-panel">
-        <h3>⌨️ Ввод данных</h3>
+        <h3>📥 Ввод данных</h3>
         <form id="lab-form">
-            {% for inp in current_lab.inputs %}
-                <div class="form-group">
-                    <label for="f-{{ inp.name }}">{{ inp.label }}</label>
-                    {% if inp.type == "textarea" %}
-                        <textarea id="f-{{ inp.name }}" name="{{ inp.name }}" rows="4">{{ inp.default }}</textarea>
-                    {% elif inp.type == "select" %}
-                        <select id="f-{{ inp.name }}" name="{{ inp.name }}">
-                            {% for opt in inp.options %}
-                                <option value="{{ opt }}" {% if inp.default == opt %}selected{% endif %}>{{ opt }}</option>
-                            {% endfor %}
-                        </select>
-                    {% else %}
-                        <input id="f-{{ inp.name }}" name="{{ inp.name }}"
-                               type="{{ inp.type }}" value="{{ inp.default }}"
-                               {% if inp.step %}step="{{ inp.step }}"{% endif %}
-                               {% if inp.min is defined %}min="{{ inp.min }}"{% endif %}
-                               {% if inp.max is defined %}max="{{ inp.max }}"{% endif %}
-                               required>
-                    {% endif %}
-                </div>
+            {% for field in current_lab.form %}
+            <div class="form-group">
+                <label>{{ field.label }}</label>
+                {% if field.type == 'select' %}
+                    <select name="{{ field.name }}">
+                        {% for opt in field.options %}
+                            {% if opt is mapping %}
+                                <option value="{{ opt.value }}">{{ opt.label }}</option>
+                            {% else %}
+                                <option value="{{ opt }}">{{ opt }}</option>
+                            {% endif %}
+                        {% endfor %}
+                    </select>
+                {% elif field.type == 'number' %}
+                    <input type="number" name="{{ field.name }}" value="{{ field.value|default('') }}" step="any" required>
+                {% else %}
+                    <input type="text" name="{{ field.name }}" value="{{ field.value|default('') }}" required>
+                {% endif %}
+            </div>
             {% endfor %}
-            <button type="submit" class="btn-run" id="run-btn">▶ Выполнить</button>
+            <button type="submit" class="btn-run" id="btn-run">▶ Выполнить</button>
         </form>
     </div>
 
-    <!-- ВЫВОД -->
+    <!-- ОБЛАСТЬ ВЫВОДА -->
     <div class="io-panel">
         <h3>📤 Вывод</h3>
-        <div id="output">
-            <span class="placeholder">Здесь появится результат…</span>
+        <div id="output" class="viz-container">
+            <p class="placeholder">Результаты появятся здесь...</p>
         </div>
     </div>
 </div>
-
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 {% endblock %}
 
-
 {% block scripts %}
+<!-- Подключаем Chart.js для графиков -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script>
-const OUTPUT_TYPE = {{ (current_lab.output or {}).get('type', 'json') | tojson }};
-const OUTPUT_TITLE = {{ (current_lab.output or {}).get('title', '') | tojson }};
-const form = document.getElementById('lab-form');
-const output = document.getElementById('output');
-const btn = document.getElementById('run-btn');
-const runUrl = "{{ url_for('lab_run', lab_id=current_lab.id) }}";
+document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('lab-form');
+    const btn = document.getElementById('btn-run');
+    const output = document.getElementById('output');
 
-/* ---------- Рендер-функции ---------- */
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        btn.disabled = true;
+        btn.textContent = '⏳ Выполняется...';
+        output.innerHTML = '<p class="placeholder">Вычисляем...</p>';
 
-function el(tag, attrs = {}, children = []) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-        if (k === 'class') e.className = v;
-        else if (k === 'style') e.style.cssText = v;
-        else e.setAttribute(k, v);
-    }
-    for (const c of children) {
-        if (typeof c === 'string') e.appendChild(document.createTextNode(c));
-        else if (c) e.appendChild(c);
-    }
-    return e;
-}
+        const formData = new FormData(form);
 
-function renderTable(block) {
-    const wrap = el('div', { class: 'viz-block' });
-    if (block.title) wrap.appendChild(el('h4', { class: 'viz-title' }, [block.title]));
+        try {
+            const res = await fetch(window.location.pathname + '/run', {
+                method: 'POST',
+                body: formData
+            });
+            
+            // Проверка, что сервер вернул JSON (а не HTML-ошибку 500)
+            const contentType = res.headers.get("content-type");
+            if (!contentType || !contentType.includes("application/json")) {
+                const text = await res.text();
+                throw new Error("Сервер вернул не JSON: " + text.slice(0, 200));
+            }
 
-    const table = el('table', { class: 'viz-table' });
-    const thead = el('thead');
-    const headRow = el('tr');
-    (block.columns || []).forEach(c => headRow.appendChild(el('th', {}, [c.label])));
-    thead.appendChild(headRow);
-    table.appendChild(thead);
+            const data = await res.json();
 
-    const tbody = el('tbody');
-    (block.rows || []).forEach(row => {
-        const tr = el('tr');
-        (block.columns || []).forEach(c => {
-            const val = row[c.key];
-            tr.appendChild(el('td', {}, [String(val ?? '')]));
-        });
-        tbody.appendChild(tr);
+            if (!data.ok) {
+                // Если бэкенд вернул ошибку
+                output.innerHTML = `<div class="viz-error">Ошибка: ${data.error || 'Неизвестная ошибка'}</div>`;
+                if (data.traceback) {
+                    output.innerHTML += `<pre class="viz-pre" style="margin-top:10px">${data.traceback.join('\n')}</pre>`;
+                }
+            } else if (data.blocks) {
+                renderBlocks(data.blocks);
+            } else if (data.html) {
+                output.innerHTML = data.html; // Фоллбэк, если сервер вернул готовый HTML
+            } else {
+                output.innerHTML = `<pre class="viz-pre">${JSON.stringify(data, null, 2)}</pre>`;
+            }
+        } catch (err) {
+            output.innerHTML = `<div class="viz-error">Сбой соединения: ${err.message}</div>`;
+        } finally {
+            btn.disabled = false;
+            btn.textContent = '▶ Выполнить';
+        }
     });
-    table.appendChild(tbody);
-    wrap.appendChild(table);
 
-    if (block.warnings && block.warnings.length) {
-        wrap.appendChild(el('div', { class: 'viz-warn' }, ['⚠ ' + block.warnings.join('; ')]));
-    }
-    return wrap;
-}
+    // ==========================================
+    // ФУНКЦИИ РЕНДЕРИНГА БЛОКОВ
+    // ==========================================
+    function renderBlocks(blocks) {
+        output.innerHTML = '';
+        if (!blocks || blocks.length === 0) {
+            output.innerHTML = '<p class="placeholder">Нет данных для отображения.</p>';
+            return;
+        }
 
-function renderChart(block) {
-    const wrap = el('div', { class: 'viz-block' });
-    if (block.title) wrap.appendChild(el('h4', { class: 'viz-title' }, [block.title]));
+        blocks.forEach((block, idx) => {
+            const div = document.createElement('div');
+            div.className = 'viz-block';
+            
+            if (block.title) {
+                const title = document.createElement('div');
+                title.className = 'viz-title';
+                title.textContent = block.title;
+                div.appendChild(title);
+            }
 
-    const canvas = el('canvas');
-    wrap.appendChild(canvas);
-
-    requestAnimationFrame(() => {
-        new Chart(canvas, {
-            type: block.chart_type || 'bar',
-            data: {
-                labels: block.labels,
-                datasets: block.datasets,
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: { legend: { display: block.datasets.length > 1 } },
-                scales: block.chart_type === 'pie' ? {} : { y: { beginAtZero: true } },
-            },
+            switch (block.type) {
+                case 'matrix':
+                    div.appendChild(renderMatrix(block));
+                    break;
+                case 'table':
+                    div.appendChild(renderTable(block));
+                    break;
+                case 'chart':
+                    div.appendChild(renderChart(block));
+                    break;
+                case 'summary':
+                    const summary = document.createElement('div');
+                    summary.className = 'viz-summary';
+                    summary.textContent = block.text || '';
+                    div.appendChild(summary);
+                    break;
+                case 'text':
+                    const pre = document.createElement('pre');
+                    pre.className = 'viz-pre';
+                    pre.textContent = block.content || '';
+                    div.appendChild(pre);
+                    break;
+                default:
+                    const raw = document.createElement('pre');
+                    raw.className = 'viz-pre';
+                    raw.textContent = JSON.stringify(block, null, 2);
+                    div.appendChild(raw);
+            }
+            output.appendChild(div);
         });
-        canvas.parentElement.style.height = '320px';
-    });
-    return wrap;
-}
+    }
 
-function renderMatrix(block) {
-    const wrap = el('div', { class: 'viz-block' });
-    (block.matrices || []).forEach(m => {
-        const box = el('div', { class: 'matrix-box' + (m.highlight ? ' matrix-hl' : '') });
-        box.appendChild(el('div', { class: 'matrix-label' }, [m.label]));
-        const table = el('table', { class: 'matrix-table' });
-        m.data.forEach(row => {
-            const tr = el('tr');
-            row.forEach(v => tr.appendChild(el('td', {}, [String(v)])));
+    function renderMatrix(block) {
+    const container = document.createElement('div');
+    container.className = 'viz-block'; // общий контейнер для матриц
+
+    (block.matrices || []).forEach(mat => {
+        // Каждая матрица в своём matrix-box
+        const box = document.createElement('div');
+        box.className = 'matrix-box' + (mat.highlight ? ' matrix-hl' : '');
+
+        const label = document.createElement('div');
+        label.className = 'matrix-label';
+        label.textContent = mat.label || '';
+
+        const scroll = document.createElement('div');
+        scroll.className = 'matrix-scroll';
+
+        const table = document.createElement('table');
+        table.className = 'matrix-table';
+
+        (mat.data || []).forEach(row => {
+            const tr = document.createElement('tr');
+            row.forEach(cell => {
+                const td = document.createElement('td');
+                if (typeof cell === 'number') {
+                    td.textContent = Math.abs(cell) < 1e-4 && cell !== 0
+                        ? cell.toExponential(2)
+                        : (Number.isInteger(cell) ? cell : cell.toFixed(4));
+                } else {
+                    td.textContent = cell;
+                }
+                tr.appendChild(td);
+            });
             table.appendChild(tr);
         });
-        box.appendChild(table);
-        wrap.appendChild(box);
+
+        scroll.appendChild(table);
+        box.appendChild(label);
+        box.appendChild(scroll);
+        container.appendChild(box);
     });
-    return wrap;
+
+    return container;
 }
 
-function renderList(block) {
-    const wrap = el('div', { class: 'viz-block' });
-    if (block.title) wrap.appendChild(el('h4', { class: 'viz-title' }, [block.title]));
-    const ul = el('ul', { class: 'viz-list' });
-    (block.items || []).forEach(it => ul.appendChild(el('li', {}, [String(it)])));
-    wrap.appendChild(ul);
-    return wrap;
-}
-
-function renderText(block) {
-    const wrap = el('div', { class: 'viz-block' });
-    if (block.title) wrap.appendChild(el('h4', { class: 'viz-title' }, [block.title]));
-    wrap.appendChild(el('pre', { class: 'viz-pre' }, [block.text || '']));
-    return wrap;
-}
-
-function renderJson(data) {
-    const pre = el('pre', { class: 'viz-pre' }, [JSON.stringify(data, null, 2)]);
-    return pre;
-}
-
-/* ---------- Главный роутер по типу ---------- */
-
-function renderResult(data) {
-    output.innerHTML = '';
-    output.classList.remove('error');
-
-    if (!data.ok) {
-        output.classList.add('error');
-        output.appendChild(el('div', { class: 'viz-error' }, ['❌ ' + (data.error || 'Ошибка')]));
-        output.appendChild(renderJson(data));
-        return;
-    }
-
-    const box = el('div', { class: 'viz-container' });
-    if (OUTPUT_TITLE) box.appendChild(el('h3', { class: 'viz-header' }, [OUTPUT_TITLE]));
-
-    if (OUTPUT_TYPE === 'mixed' && Array.isArray(data.blocks)) {
-        data.blocks.forEach(b => {
-            if (b.type === 'table') box.appendChild(renderTable(b));
-            else if (b.type === 'chart') box.appendChild(renderChart(b));
-            else if (b.type === 'matrix') box.appendChild(renderMatrix(b));
-            else if (b.type === 'list') box.appendChild(renderList(b));
-            else if (b.type === 'text') box.appendChild(renderText(b));
+    function renderTable(block) {
+        const table = document.createElement('table');
+        table.className = 'viz-table';
+        
+        // Заголовок
+        const thead = document.createElement('thead');
+        const trHead = document.createElement('tr');
+        (block.columns || []).forEach(col => {
+            const th = document.createElement('th');
+            th.textContent = col.label;
+            trHead.appendChild(th);
         });
-        if (data.summary) box.appendChild(el('div', { class: 'viz-summary' }, [data.summary]));
-    } else if (OUTPUT_TYPE === 'table') {
-        box.appendChild(renderTable(data));
-    } else if (OUTPUT_TYPE === 'chart') {
-        box.appendChild(renderChart(data));
-        if (data.summary) box.appendChild(el('div', { class: 'viz-summary' }, [data.summary]));
-    } else if (OUTPUT_TYPE === 'matrix') {
-        box.appendChild(renderMatrix(data));
-    } else if (OUTPUT_TYPE === 'list') {
-        box.appendChild(renderList(data));
-    } else if (OUTPUT_TYPE === 'text') {
-        box.appendChild(renderText(data));
-    } else {
-        // json — как есть, плюс исходные данные
-        box.appendChild(renderJson(data));
+        thead.appendChild(trHead);
+        table.appendChild(thead);
+        
+        // Тело
+        const tbody = document.createElement('tbody');
+        (block.rows || []).forEach(row => {
+            const tr = document.createElement('tr');
+            (block.columns || []).forEach(col => {
+                const td = document.createElement('td');
+                const val = row[col.key];
+                td.textContent = (val !== undefined && val !== null) ? val : '—';
+                tr.appendChild(td);
+            });
+            tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        
+        return table;
     }
 
-    // Кнопка "показать сырой JSON"
-    const rawBtn = el('button', { class: 'btn-raw', type: 'button' }, ['{} Показать JSON']);
-    const rawPre = el('pre', { class: 'viz-pre viz-hidden' }, [JSON.stringify(data, null, 2)]);
-    rawBtn.addEventListener('click', () => rawPre.classList.toggle('viz-hidden'));
-    box.appendChild(rawBtn);
-    box.appendChild(rawPre);
+    function renderChart(block) {
+        const wrapper = document.createElement('div');
+        // Уникальный ID для canvas
+        const canvasId = 'chart_' + Math.random().toString(36).substr(2, 9);
+        wrapper.style.position = 'relative';
+        wrapper.style.height = '300px';
+        wrapper.style.width = '100%';
+        
+        const canvas = document.createElement('canvas');
+        canvas.id = canvasId;
+        wrapper.appendChild(canvas);
 
-    output.appendChild(box);
-}
+        // Рисуем график после добавления в DOM
+        setTimeout(() => {
+            const ctx = canvas.getContext('2d');
+            new Chart(ctx, {
+                type: block.chart_type || 'line',
+                data: {
+                    labels: block.labels || [],
+                    datasets: (block.datasets || []).map(ds => ({
+                        label: ds.label,
+                        data: ds.data,
+                        borderColor: ds.borderColor || '#3498db',
+                        backgroundColor: 'transparent',
+                        tension: ds.tension !== undefined ? ds.tension : 0.1,
+                        pointRadius: 0,
+                        borderWidth: 2
+                    }))
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'top' }
+                    },
+                    scales: {
+                        x: { display: true },
+                        y: { display: true }
+                    }
+                }
+            });
+        }, 50);
 
-/* ---------- Отправка формы ---------- */
-form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    btn.disabled = true;
-    btn.textContent = '⏳…';
-    output.innerHTML = '<span class="placeholder">Запрос…</span>';
-
-    try {
-        const resp = await fetch(runUrl, { method: 'POST', body: new FormData(form) });
-        const data = await resp.json();
-        renderResult(data);
-    } catch (err) {
-        output.classList.add('error');
-        output.innerHTML = '';
-        output.appendChild(el('div', { class: 'viz-error' }, ['Ошибка запроса: ' + err.message]));
-    } finally {
-        btn.disabled = false;
-        btn.textContent = '▶ Выполнить';
+        return wrapper;
     }
 });
 </script>
